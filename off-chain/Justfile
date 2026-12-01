@@ -1,0 +1,17 @@
+# Off-chain component (MeshJS + ContractsLibrary).
+
+build:
+    npm run build
+
+test:
+    npm test
+
+typecheck:
+    npm run typecheck
+
+# Full grant lifecycle against a running Yaci devnet (see ../devnet).
+demo:
+    npm run demo
+
+clean:
+    rm -rf dist

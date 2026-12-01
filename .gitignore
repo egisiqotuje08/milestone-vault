@@ -2,4 +2,6 @@ build/
 node_modules/
 dist/
 .env
+grant-state.json
 *.log
+.yaci-devnet.log

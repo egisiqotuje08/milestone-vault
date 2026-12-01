@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>MilestoneVault — Grant Dashboard</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; font-family: ui-sans-serif, system-ui, sans-serif; background: #0b1020; color: #e6e9f5; }
+  header { padding: 28px 32px 8px; }
+  h1 { margin: 0; font-size: 28px; letter-spacing: .2px; }
+  h1 span { color: #7dd3fc; }
+  .sub { color: #9aa4c7; margin-top: 6px; max-width: 760px; line-height: 1.5; }
+  main { padding: 16px 32px 40px; max-width: 1080px; }
+  .meta { display: flex; flex-wrap: wrap; gap: 12px; margin: 16px 0; }
+  .card { background: #131a33; border: 1px solid #24305e; border-radius: 12px; padding: 14px 16px; min-width: 180px; }
+  .card .k { color: #9aa4c7; font-size: 12px; text-transform: uppercase; letter-spacing: .8px; }
+  .card .v { font-size: 20px; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .mono { font-family: ui-monospace, monospace; font-size: 12px; word-break: break-all; }
+  table { width: 100%; border-collapse: collapse; background: #131a33; border: 1px solid #24305e; border-radius: 12px; overflow: hidden; }
+  th, td { padding: 12px 14px; text-align: left; border-bottom: 1px solid #1e2950; vertical-align: top; }
+  th { color: #9aa4c7; font-size: 12px; text-transform: uppercase; letter-spacing: .8px; }
+  .badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+  .Approved { background: #14532d; color: #86efac; }
+  .Pending { background: #713f12; color: #fde68a; }
+  .Rejected { background: #7f1d1d; color: #fca5a5; }
+  .bar { height: 8px; background: #1e2950; border-radius: 999px; margin-top: 6px; overflow: hidden; }
+  .bar > div { height: 100%; background: linear-gradient(90deg, #38bdf8, #818cf8); }
+  .row-actions { margin: 18px 0; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  button, label.file { background: #1d2a52; color: #e6e9f5; border: 1px solid #31427e; padding: 8px 14px; border-radius: 8px; cursor: pointer; font-size: 14px; }
+  button:hover, label.file:hover { background: #25366b; }
+  input[type=file] { display: none; }
+  .note { color: #9aa4c7; font-size: 13px; line-height: 1.6; margin-top: 14px; }
+  code { background: #1e2950; padding: 1px 6px; border-radius: 5px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Milestone<span>Vault</span></h1>
+  <p class="sub">Milestone-gated grant vesting on Cardano. Tranches stream through
+  ContractsLibrary linear vesting, but no tranche can be claimed until named
+  approvers record an on-chain decision with a committed evidence hash.
+  This dashboard renders the output of <code>grantStatus()</code> — load a
+  status JSON exported by the CLI (<code>npm run cli -- status</code>), or
+  explore the bundled sample grant.</p>
+</header>
+<main>
+  <div class="row-actions">
+    <button id="sample">Load sample grant</button>
+    <label class="file">Load status JSON<input type="file" id="file" accept=".json" /></label>
+    <span class="note" id="source"></span>
+  </div>
+  <div class="meta" id="meta"></div>
+  <table>
+    <thead>
+      <tr><th>Milestone</th><th>Status</th><th>Vesting progress</th><th>Claimable now</th><th>Evidence</th></tr>
+    </thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <p class="note">How to read this: <strong>vested</strong> is the linear schedule amount at the
+  snapshot time (same math as the on-chain validator). <strong>Claimable</strong> is vested minus
+  already-claimed, and is non-zero only for <em>Approved</em> milestones — the gate
+  validator rejects every other claim on-chain. Evidence hashes are blake2b-256
+  commitments to the off-chain evidence bundles approvers reviewed.</p>
+</main>
+<script>
+const ada = (lovelace) => (Number(BigInt(lovelace)) / 1e6).toLocaleString(undefined, { maximumFractionDigits: 2 }) + " ADA";
+const short = (h) => h && h.length > 18 ? h.slice(0, 10) + "…" + h.slice(-6) : (h || "—");
+const date = (ms) => ms ? new Date(Number(ms)).toISOString().slice(0, 10) : "—";
+
+const SAMPLE = {
+  grantId: "c41f2a9b8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3",
+  beneficiary: "11111111111111111111111111111111111111111111111111111111",
+  threshold: 2, approverCount: 3,
+  totalLovelace: "100000000", claimableLovelace: "12500000",
+  tranches: [
+    { index: 0, status: "Approved", totalLovelace: "40000000", vestedLovelace: "32500000", remainingLovelace: "20000000", claimableLovelace: "12500000", startTime: 1767225600000, endTime: 1769904000000, recoveryTime: 1772496000000, evidenceHash: "f3a91c04b7e28d5a6f0c19384756a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3", decidedAt: 1768000000000 },
+    { index: 1, status: "Pending", totalLovelace: "35000000", vestedLovelace: "8750000", remainingLovelace: "35000000", claimableLovelace: "0", startTime: 1769904000000, endTime: 1772582400000, recoveryTime: 1775174400000, evidenceHash: "", decidedAt: 0 },
+    { index: 2, status: "Rejected", totalLovelace: "25000000", vestedLovelace: "25000000", remainingLovelace: "25000000", claimableLovelace: "0", startTime: 1767225600000, endTime: 1769904000000, recoveryTime: 1772496000000, evidenceHash: "", decidedAt: 1769000000000 }
+  ]
+};
+
+function render(status, sourceLabel) {
+  document.getElementById("source").textContent = sourceLabel;
+  document.getElementById("meta").innerHTML = [
+    ["Grant", short(status.grantId)],
+    ["Approvals", status.threshold + " of " + status.approverCount],
+    ["Total grant", ada(status.totalLovelace)],
+    ["Claimable now", ada(status.claimableLovelace)],
+    ["Beneficiary", short(status.beneficiary)],
+  ].map(([k, v]) => `<div class="card"><div class="k">${k}</div><div class="v">${v}</div></div>`).join("");
+
+  document.getElementById("rows").innerHTML = status.tranches.map((t) => {
+    const pct = Math.min(100, Number(BigInt(t.vestedLovelace) * 100n / BigInt(t.totalLovelace)));
+    return `<tr>
+      <td><strong>#${t.index}</strong><br><span class="mono">${date(t.startTime)} → ${date(t.endTime)}</span><br><span class="mono">recovery ${date(t.recoveryTime)}</span></td>
+      <td><span class="badge ${t.status}">${t.status}</span>${t.decidedAt ? `<br><span class="mono">decided ${date(t.decidedAt)}</span>` : ""}</td>
+      <td>${ada(t.vestedLovelace)} vested of ${ada(t.totalLovelace)}<div class="bar"><div style="width:${pct}%"></div></div><span class="mono">${ada(t.remainingLovelace)} still locked</span></td>
+      <td><strong>${ada(t.claimableLovelace)}</strong></td>
+      <td class="mono">${short(t.evidenceHash)}</td>
+    </tr>`;
+  }).join("");
+}
+
+document.getElementById("sample").addEventListener("click", () => render(SAMPLE, "Sample grant (illustrative snapshot)"));
+document.getElementById("file").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  render(JSON.parse(await file.text()), "Loaded " + file.name);
+});
+render(SAMPLE, "Sample grant (illustrative snapshot)");
+</script>
+</body>
+</html>

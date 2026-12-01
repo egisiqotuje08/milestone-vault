@@ -1,0 +1,11 @@
+# On-chain component (Aiken). Produces ../blueprint/plutus.json.
+
+build:
+    aiken build
+    cp plutus.json ../blueprint/plutus.json
+
+test:
+    aiken check
+
+clean:
+    rm -rf build plutus.json
