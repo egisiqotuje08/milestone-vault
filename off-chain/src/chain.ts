@@ -14,25 +14,57 @@ export interface Fetcher {
   fetchAddressUTxOs(address: string): Promise<UTxO[]>;
 }
 
-function asConstr(data: Data): { alternative: number; fields: Data[] } {
-  if (typeof data === "object" && data !== null && "alternative" in data && "fields" in data) {
-    return data as { alternative: number; fields: Data[] };
+type RawData =
+  | Data
+  | { constructor: bigint | number; fields: RawData[] }
+  | { bytes: string }
+  | { int: bigint | number }
+  | { list: RawData[] };
+
+function describe(data: unknown): string {
+  return JSON.stringify(data, (_k, v) => (typeof v === "bigint" ? `bigint:${v}` : v));
+}
+
+function asConstr(data: RawData): { alternative: number; fields: RawData[] } {
+  if (typeof data === "object" && data !== null) {
+    if ("alternative" in data && "fields" in data) {
+      const d = data as { alternative: number; fields: RawData[] };
+      return { alternative: Number(d.alternative), fields: d.fields };
+    }
+    if ("constructor" in data && "fields" in data) {
+      const d = data as { constructor: bigint | number; fields: RawData[] };
+      return { alternative: Number(d.constructor), fields: d.fields };
+    }
   }
-  throw new Error(`Expected Plutus constructor Data, got: ${JSON.stringify(data)}`);
+  throw new Error(`Expected Plutus constructor Data, got: ${describe(data)}`);
 }
 
-function asBytes(data: Data): string {
-  if (typeof data !== "string") throw new Error(`Expected bytes Data, got: ${JSON.stringify(data)}`);
-  return data.toLowerCase();
+function asBytes(data: RawData): string {
+  if (typeof data === "string") return data.toLowerCase();
+  if (typeof data === "object" && data !== null && "bytes" in data) {
+    return (data as { bytes: string }).bytes.toLowerCase();
+  }
+  throw new Error(`Expected bytes Data, got: ${describe(data)}`);
 }
 
-function asInt(data: Data): number {
+function asInt(data: RawData): number {
   if (typeof data === "number") return data;
   if (typeof data === "bigint") return Number(data);
-  throw new Error(`Expected int Data, got: ${JSON.stringify(data)}`);
+  if (typeof data === "object" && data !== null && "int" in data) {
+    return Number((data as { int: bigint | number }).int);
+  }
+  throw new Error(`Expected int Data, got: ${describe(data)}`);
 }
 
-function parseMilestone(data: Data): Milestone {
+function asList(data: RawData): RawData[] {
+  if (Array.isArray(data)) return data as RawData[];
+  if (typeof data === "object" && data !== null && "list" in data) {
+    return (data as { list: RawData[] }).list;
+  }
+  throw new Error(`Expected list Data, got: ${describe(data)}`);
+}
+
+function parseMilestone(data: RawData): Milestone {
   const { fields } = asConstr(data);
   const statusAlt = asConstr(fields[3]).alternative;
   return {
@@ -47,18 +79,13 @@ function parseMilestone(data: Data): Milestone {
 
 /** Parse a RegistryDatum from its Plutus Data representation. */
 export function parseRegistryDatum(data: Data): RegistryDatum {
-  const { fields } = asConstr(data);
-  const approvers = fields[2];
-  const milestones = fields[4];
-  if (!Array.isArray(approvers) || !Array.isArray(milestones)) {
-    throw new Error("Malformed RegistryDatum: approvers/milestones must be lists");
-  }
+  const { fields } = asConstr(data as RawData);
   return {
     grantId: asBytes(fields[0]),
     beneficiary: asBytes(fields[1]),
-    approvers: approvers.map(asBytes),
+    approvers: asList(fields[2]).map(asBytes),
     threshold: asInt(fields[3]),
-    milestones: milestones.map(parseMilestone),
+    milestones: asList(fields[4]).map(parseMilestone),
   };
 }
 

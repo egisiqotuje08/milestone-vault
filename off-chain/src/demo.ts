@@ -46,23 +46,43 @@ function assert(cond: boolean, message: string) {
 }
 
 async function topup(address: string, ada: number) {
-  const res = await fetch(`${ADMIN_URL}/local-cluster/api/addresses/topup`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ address, adaAmount: ada }),
-    signal: AbortSignal.timeout(30_000),
-  });
-  if (!res.ok) throw new Error(`Topup failed: HTTP ${res.status} ${await res.text()}`);
+  // The devnet faucet spends its own UTxOs; rapid consecutive topups can
+  // race the faucet's UTxO selection and fail with HTTP 500. Retry with
+  // backoff instead of aborting the demo.
+  let lastError = "";
+  for (let attempt = 1; attempt <= 8; attempt++) {
+    try {
+      const res = await fetch(`${ADMIN_URL}/local-cluster/api/addresses/topup`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ address, adaAmount: ada }),
+        signal: AbortSignal.timeout(90_000),
+      });
+      if (res.ok) return;
+      lastError = `HTTP ${res.status} ${await res.text()}`;
+    } catch (e) {
+      lastError = e instanceof Error ? e.message : String(e);
+    }
+    await sleep(3_000 * attempt);
+  }
+  throw new Error(`Topup failed after retries: ${lastError}`);
 }
 
 async function waitForTx(provider: YaciProvider, hash: string, label: string) {
   const deadline = Date.now() + 180_000;
   while (Date.now() < deadline) {
     try {
-      const info = await provider.fetchTxInfo(hash);
-      if (info && (info as { block_height?: number }).block_height) {
-        log(`${label} confirmed`, hash);
-        return;
+      // Query the indexer directly: Mesh's fetchTxInfo shape does not
+      // reliably expose block_height for Yaci Store responses.
+      const res = await fetch(`${INDEXER_URL.replace(/\/+$/, "")}/txs/${hash}`, {
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (res.ok) {
+        const info = (await res.json()) as { block_height?: number };
+        if (info.block_height) {
+          log(`${label} confirmed`, hash);
+          return;
+        }
       }
     } catch {
       /* not indexed yet */
@@ -81,8 +101,18 @@ async function makeWallet(provider: YaciProvider, ada: number) {
     key: { type: "mnemonic", words },
   });
   const address = await wallet.getChangeAddress();
-  // Several topups => several UTxOs (fees + collateral + seed).
-  for (let i = 0; i < 3; i++) await topup(address, ada);
+  // Several topups => several UTxOs (fees + collateral + seed). Wait for
+  // each topup to land before requesting the next one.
+  for (let i = 0; i < 3; i++) {
+    const before = (await provider.fetchAddressUTxOs(address)).length;
+    await topup(address, ada);
+    const deadline = Date.now() + 60_000;
+    while (Date.now() < deadline) {
+      const nowCount = (await provider.fetchAddressUTxOs(address)).length;
+      if (nowCount > before) break;
+      await sleep(2_000);
+    }
+  }
   await sleep(3_000);
   const keyHash = deserializeAddress(address).pubKeyHash;
   if (!keyHash) throw new Error("Wallet address has no pubKeyHash");
@@ -128,16 +158,16 @@ async function main() {
         title: "Milestone 1: working prototype",
         amountLovelace: 40n * ADA,
         startTime: now + 5_000,
-        endTime: now + 65_000,
+        endTime: now + 240_000,
       },
       {
         title: "Milestone 2: production release",
         amountLovelace: 60n * ADA,
-        startTime: now + 35_000,
-        endTime: now + 155_000,
+        startTime: now + 120_000,
+        endTime: now + 420_000,
       },
     ],
-    recoveryGraceMs: 90_000,
+    recoveryGraceMs: 120_000,
   });
   log("grant planned", `grantId=${plan.registryDatum.grantId} total=${plan.totalLovelace} lovelace`);
 
@@ -249,7 +279,15 @@ async function main() {
     await waitForTx(provider, hash, "approve-milestone-0");
   }
 
-  // 6) Partial claim mid-window
+  // 6) Partial claim mid-window (target ~40% vested so both the payout
+  // and the locked remainder are substantial)
+  const partialTarget =
+    plan.tranches[0].startTime + Math.floor((plan.tranches[0].endTime - plan.tranches[0].startTime) * 0.4);
+  const partialWait = partialTarget - Date.now();
+  if (partialWait > 0) {
+    log("waiting for mid-window partial claim point", `${Math.round(partialWait / 1000)}s`);
+    await sleep(partialWait);
+  }
   const beneficiaryBefore = await balanceOf(provider, beneficiary.address);
   tx = await buildClaimTrancheTx(await claimParams(0));
   hash = await beneficiary.wallet.submitTx(await beneficiary.wallet.signTx(tx));

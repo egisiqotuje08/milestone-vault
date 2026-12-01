@@ -15,6 +15,7 @@ const tags = {
   certificate: "CERT",
   publish: "CERT",
   withdrawal: "REWARD",
+  withdraw: "REWARD",
   reward: "REWARD",
   vote: "VOTE",
   propose: "PROPOSE",

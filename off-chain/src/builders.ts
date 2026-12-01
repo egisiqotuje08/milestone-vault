@@ -273,11 +273,18 @@ export async function buildClaimTrancheTx(p: ClaimTrancheParams): Promise<string
   p.txBuilder
     .readOnlyTxInReference(p.registryUtxo.input.txHash, p.registryUtxo.input.outputIndex)
     .requiredSignerHash(p.plan.registryDatum.beneficiary);
+  // The vesting validator reads `now` as the validity range's lower bound
+  // (the enclosing slot's start), while buildClaimTx computes the
+  // remainder from the `now` it is given. Align the two: pass the slot
+  // start so the off-chain remainder equals the on-chain requirement
+  // exactly (a sub-second wall-clock lead would underfund the
+  // continuation and fail evaluation).
+  const { startMs } = slotBoundMs(p.now, p.chain ?? {});
   return buildClaimTx({
     txBuilder: p.txBuilder,
     vestingUtxo: p.vestingUtxo,
     datum,
-    now: p.now,
+    now: startMs,
     beneficiaryAddress: p.beneficiaryAddress,
     collateralUtxo: p.collateralUtxo,
     utxos: p.utxos,
@@ -307,11 +314,17 @@ export interface RecoverTrancheParams {
 /** Treasury recovers a tranche remainder after recoveryTime (spec §4.4). */
 export async function buildRecoverTrancheTx(p: RecoverTrancheParams): Promise<string> {
   const datum = trancheVestingDatum(p.plan, p.trancheIndex, p.scripts.gateHash, p.treasuryKeyHash);
+  // Cancel requires the validity lower bound to be strictly after
+  // recovery_time; align `now` to a slot start past it.
+  const ctx = p.chain ?? {};
+  const config = ctx.customSlotConfig ?? SLOT_CONFIG_NETWORK[ctx.network ?? "preprod"];
+  let { startMs } = slotBoundMs(p.now, ctx);
+  if (startMs <= datum.recoveryTime) startMs += config.slotLength;
   return buildCancelTx({
     txBuilder: p.txBuilder,
     vestingUtxo: p.vestingUtxo,
     datum,
-    now: p.now,
+    now: startMs,
     lockerAddress: p.lockerAddress,
     collateralUtxo: p.collateralUtxo,
     utxos: p.utxos,
