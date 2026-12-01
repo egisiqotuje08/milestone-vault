@@ -1,0 +1,23 @@
+name = "milestone-vault/on-chain"
+version = "0.1.0"
+compiler = "v1.1.24"
+plutus = "v3"
+license = "Apache-2.0"
+description = "MilestoneVault on-chain validators: milestone registry + claim gate, composed with ContractsLibrary linear vesting"
+
+[repository]
+user = "egisiqotuje08"
+project = "milestone-vault"
+platform = "github"
+
+[[dependencies]]
+name = "aiken-lang/stdlib"
+version = "v4.0.0"
+source = "github"
+
+[[dependencies]]
+name = "input-output-hk/contracts-library-aiken"
+version = "v0.1.0"
+source = "github"
+
+[config]
